@@ -1,0 +1,55 @@
+{
+    "name": "libdv",
+    "version": "1.0.0",
+    "description": "DV demultiplexer and decoder",
+    "filters": [
+        "dvdmx",
+        "dvdec",
+        "dvaudec"
+    ],
+    "help": "This filter reads the DV video of MiniDV, Digital8 and DVCAM camcorders - raw files (.dv, .dif), and the DV tracks of AVI and QuickTime files - and the sound inside the frames, 16-bit or 12-bit. 525/60 and 625/50 at 25 Mb/s, 4:3 and 16:9; DVCPRO50 and DVCPRO HD are not read.",
+    "support": [
+        "video"
+    ],
+    "sources": "https://github.com/Bevara/libdv",
+    "filter_source": {
+        "dvdmx": "dmx_dv.c",
+        "dvdec": "dec_dv.c",
+        "dvaudec": "dec_dv.c"
+    },
+    "Format": [
+        "DV"
+    ],
+    "extension": {
+        "dv": "video",
+        "dif": "video"
+    },
+    "using": [
+        "mm_solver_1.0.1",
+        "mm_solver_1.0.2",
+        "mm_solver_1.0.3",
+        "mm_solver_1.0.4",
+        "mm_solver_1.0.5",
+        "mm_solver_1.0.6",
+        "mm_solver_1.0.7",
+        "mm_solver_1.0.8",
+        "mm_solver_1.0.9"
+    ],
+    "runtime": {
+        "dvdec": {
+            "outputs": [
+                {
+                    "property": "GF_PROP_PID_PIXFMT",
+                    "format": [
+                        "GF_PIXEL_YUV"
+                    ]
+                }
+            ]
+        }
+    },
+    "patents": {
+        "status": "expired",
+        "note": "DV (IEC 61834, SMPTE 314M), published 1995-1999",
+        "checked": "2026-12-16"
+    }
+}
