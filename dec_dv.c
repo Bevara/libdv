@@ -82,6 +82,14 @@ static GF_Err dvdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STRIDE_UV, &PROP_UINT(ctx->width / 2));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_DECODER_CONFIG, NULL);
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_BIT_DEPTH_Y, NULL); /* QuickTime's 24 bits per pixel */
+	/* DV is always BT.601, in both line systems. The primaries are not recorded:
+	 * 2, unspecified, unless a QuickTime file gives them. */
+	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_MX, &PROP_UINT(6));
+	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_RANGE, &PROP_BOOL(GF_FALSE));
+	if (!gf_filter_pid_get_property(pid, GF_PROP_PID_COLR_PRIMARIES))
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_PRIMARIES, &PROP_UINT(2));
+	if (!gf_filter_pid_get_property(pid, GF_PROP_PID_COLR_TRANSFER))
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_TRANSFER, &PROP_UINT(2));
 	ctx->sar_done = gf_filter_pid_get_property(pid, GF_PROP_PID_SAR) ? GF_TRUE : GF_FALSE;
 	return GF_OK;
 }
