@@ -9,6 +9,7 @@ SET(LIBDV_SRC
         ${CMAKE_CURRENT_SOURCE_DIR}/dmx_dv.c
         ${CMAKE_CURRENT_SOURCE_DIR}/dec_dv.c
         ${CMAKE_CURRENT_SOURCE_DIR}/dv_decode.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/dvcpro.c
 )
 
 # libdv.a is the decoder half of libdv 1.0.0, built with libdv.patch

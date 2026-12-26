@@ -30,13 +30,18 @@ typedef struct
 	int wide;             /* 16:9 picture */
 	unsigned int sar_num, sar_den;
 	unsigned int sample_rate; /* 0 when the frame carries no sound */
+	int interlaced;
+	int pro;              /* 50 or 100 Mb/s: for dvcpro.h, not for libdv */
 } dv_frame_info;
 
-/* true if the 80 bytes at data are the header block of a DV frame; *size
- * receives the size of that frame */
+/* what of a frame is needed to know its size */
+#define DV_START_SIZE 480
+
+/* true if a DV frame starts at data, of which there are at least 80 bytes;
+ * *size receives the size of that frame, and needs DV_START_SIZE bytes */
 int dv_is_frame_start(const unsigned char *data, unsigned int *size);
 
-/* reads the format of a whole frame: 0 if it is not a DV25 frame */
+/* reads the format of a whole frame: 0 if it is not a DV frame */
 int dv_read_info(const unsigned char *frame, size_t size, dv_frame_info *info);
 
 typedef struct dv_dec dv_dec;

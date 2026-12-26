@@ -2,7 +2,7 @@ SPDX-License-Identifier: LGPL-2.1-or-later
 
 libdv - DV demultiplexer and decoder accessor
 
-This accessor is a combined work: its filter sources come from GPAC, Copyright (c) Telecom Paris, under LGPL-2.1-or-later, adapted by Bevara Technologies, LLC (Copyright (c) 2026 Bevara Technologies, LLC); it statically links libdv 1.0.0 (Erik Walthinsen, Charles 'Buck' Krasic and others), modified by Bevara Technologies, LLC, under LGPL-2.1-or-later.
+This accessor is a combined work: its filter sources come from GPAC, Copyright (c) Telecom Paris, under LGPL-2.1-or-later, adapted by Bevara Technologies, LLC (Copyright (c) 2026 Bevara Technologies, LLC); it statically links libdv 1.0.0 (Erik Walthinsen, Charles 'Buck' Krasic and others), modified by Bevara Technologies, LLC, under LGPL-2.1-or-later; dvcpro.c and dvcpro_tables.h are adapted from the DV decoder of FFmpeg (Copyright (c) 2002 Fabrice Bellard, 2004 Roman Shaposhnik, and the FFmpeg developers), under LGPL-2.1-or-later.
 
 The modified libdv is built from the 1.0.0 release and the libdv.patch file of https://github.com/Bevara/third_parties: a bound check in the coefficient parser, an inverse transform with exact weights, and the encoder left out.
 

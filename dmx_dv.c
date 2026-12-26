@@ -67,7 +67,7 @@ static void dvdmx_create_pids(GF_Filter *filter, GF_DVDmxCtx *ctx)
 
 	ctx->v_opid = gf_filter_pid_new(filter);
 	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(GF_STREAM_VISUAL));
-	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_CODECID, &PROP_UINT(DV_CODEC_VIDEO));
+	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_CODECID, &PROP_UINT(ctx->info.pro ? DV_CODEC_PRO : DV_CODEC_VIDEO));
 	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_ID, &PROP_UINT(1));
 	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_CLOCK_ID, &PROP_UINT(1));
 	gf_filter_pid_set_property(ctx->v_opid, GF_PROP_PID_TIMESCALE, &PROP_UINT(ctx->info.fps_num));
@@ -131,7 +131,7 @@ static GF_Err dvdmx_send(GF_DVDmxCtx *ctx, const u8 *frame)
 static u32 dvdmx_sync(GF_DVDmxCtx *ctx, u32 pos)
 {
 	u32 frame_size;
-	while (pos + 80 <= ctx->size)
+	while (pos + DV_START_SIZE <= ctx->size)
 	{
 		if (dv_is_frame_start(ctx->buf + pos, &frame_size)
 			&& (!ctx->started || (frame_size == ctx->info.frame_size)))
@@ -159,7 +159,7 @@ static Bool dvdmx_probe(GF_Filter *filter, GF_DVDmxCtx *ctx, u32 pos, Bool eos)
 	for (i = 0; i < DV_PROBE_FRAMES; i++)
 	{
 		u32 frame_size;
-		if ((pos + 80 > ctx->size) || !dv_is_frame_start(ctx->buf + pos, &frame_size))
+		if ((pos + DV_START_SIZE > ctx->size) || !dv_is_frame_start(ctx->buf + pos, &frame_size))
 			break;
 		if (pos + frame_size > ctx->size)
 			break;
@@ -229,7 +229,7 @@ static GF_Err dvdmx_process(GF_Filter *filter)
 	{
 		if (eos)
 		{
-			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[DVDmx] No DV25 frame found\n"));
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[DVDmx] No DV frame found\n"));
 			gf_filter_setup_failure(filter, GF_NON_COMPLIANT_BITSTREAM);
 			return GF_NON_COMPLIANT_BITSTREAM;
 		}
@@ -310,6 +310,7 @@ static const GF_FilterCapability DVDmxCaps[] = {
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_AUDIO),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, DV_CODEC_VIDEO),
+	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, DV_CODEC_PRO),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, DV_CODEC_AUDIO),
 };
 

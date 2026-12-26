@@ -5,11 +5,13 @@
  *
  *  DV (IEC 61834, SMPTE 314M) is the format of MiniDV and Digital8 camcorders
  *  and of DVCAM and DVCPRO tapes at 25 Mb/s: each frame is coded on its own,
- *  always on the same number of bytes, with its sound inside.
+ *  always on the same number of bytes, with its sound inside. DVCPRO50 and
+ *  DVCPRO HD, of television, take two and four times as many.
  *
- *  Two chain links over libdv, fed with whole frames:
- *   - dvdec, video: frames from dmx_dv.c (raw .dv), avidmx (AVI) or isobmff
- *     (QuickTime), to planar YUV 4:2:0;
+ *  Two chain links over libdv, and dvcpro.c for what it does not read, fed with
+ *  whole frames:
+ *   - dvdec, video: frames from dmx_dv.c (raw .dv), avidmx (AVI), isobmff
+ *     (QuickTime) or mxfdmx (MXF), to planar YUV 4:2:0;
  *   - dvaudec, the sound of those frames, from dmx_dv.c and from type-1 AVI
  *     files. Type-2 AVI and QuickTime files have an ordinary PCM track too.
  */
@@ -21,6 +23,7 @@
 
 #include "dv_decode.h"
 #include "dv_filters.h"
+#include "dvcpro.h"
 
 /* ------------------------------------------------------------------ video */
 
@@ -28,6 +31,7 @@ typedef struct
 {
 	GF_FilterPid *ipid, *opid;
 	dv_dec *dec;
+	Dvcpro *pro;      /* for 50 and 100 Mb/s */
 	u32 width, height;
 	u8 *last;         /* the last picture decoded, repeated over a bad frame */
 	Bool has_last, sar_done;
@@ -37,6 +41,7 @@ typedef struct
 static GF_Err dvdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remove)
 {
 	const GF_PropertyValue *p;
+	u32 width;
 	GF_DVDecCtx *ctx = gf_filter_get_udta(filter);
 
 	if (is_remove)
@@ -53,11 +58,28 @@ static GF_Err dvdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_
 	/* the picture size is the container's: the encoder that follows is set up
 	 * before the first frame */
 	p = gf_filter_pid_get_property(pid, GF_PROP_PID_HEIGHT);
-	ctx->width = 720;
 	ctx->height = p ? p->value.uint : 0;
-	if ((ctx->height != 480) && (ctx->height != 576))
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_WIDTH);
+	ctx->width = p ? p->value.uint : 0;
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_FPS);
+	switch (ctx->height)
 	{
-		GF_LOG(GF_LOG_ERROR, GF_LOG_CODEC, ("[DVDec] %u lines: only 720x480 and 720x576 DV at 25 Mb/s is supported\n", ctx->height));
+	case 480:
+	case 576:
+		width = 720;
+		break;
+	case 720:
+		width = 960;
+		break;
+	case 1080:
+		/* 1440 columns at 50 Hz, 1280 at 60 */
+		if ((ctx->width == 1280) || (ctx->width == 1440))
+			width = ctx->width;
+		else
+			width = (p && p->value.frac.den && (p->value.frac.num % p->value.frac.den == 0) && (p->value.frac.num / p->value.frac.den % 25 == 0)) ? 1440 : 1280;
+		break;
+	default:
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODEC, ("[DVDec] %u lines: DV has 480, 576, 720 or 1080\n", ctx->height));
 		return GF_NOT_SUPPORTED;
 	}
 
@@ -66,13 +88,19 @@ static GF_Err dvdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_
 	if (!ctx->dec)
 		return GF_OUT_OF_MEM;
 	if (!ctx->last)
-		ctx->last = gf_malloc(720 * 576 * 3 / 2);
+		ctx->last = gf_malloc(1440 * 1080 * 3 / 2);
 	if (!ctx->last)
 		return GF_OUT_OF_MEM;
 
 	if (!ctx->opid)
 		ctx->opid = gf_filter_pid_new(filter);
 	gf_filter_pid_copy_properties(ctx->opid, pid);
+	/* containers may give the size of the display, 1920x1080 or 1280x720: what
+	 * is stored is narrower, and the frames say the shape of its pixels */
+	ctx->sar_done = (width == ctx->width) && gf_filter_pid_get_property(pid, GF_PROP_PID_SAR);
+	if ((width != ctx->width) && ctx->width)
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_SAR, &PROP_FRAC_INT((ctx->height == 1080) ? 1920 / 160 : 4, (ctx->height == 1080) ? width / 160 : 3));
+	ctx->width = width;
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(GF_STREAM_VISUAL));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_RAW));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_PIXFMT, &PROP_UINT(GF_PIXEL_YUV));
@@ -82,16 +110,42 @@ static GF_Err dvdec_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_STRIDE_UV, &PROP_UINT(ctx->width / 2));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_DECODER_CONFIG, NULL);
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_BIT_DEPTH_Y, NULL); /* QuickTime's 24 bits per pixel */
-	/* DV is always BT.601, in both line systems. The primaries are not recorded:
-	 * 2, unspecified, unless a QuickTime file gives them. */
-	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_MX, &PROP_UINT(6));
+	/* BT.601 in both line systems of standard definition, BT.709 above. The
+	 * primaries are not recorded: 2, unspecified, unless a container gives
+	 * them. */
+	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_MX, &PROP_UINT((ctx->height >= 720) ? 1 : 6));
 	gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_RANGE, &PROP_BOOL(GF_FALSE));
 	if (!gf_filter_pid_get_property(pid, GF_PROP_PID_COLR_PRIMARIES))
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_PRIMARIES, &PROP_UINT(2));
 	if (!gf_filter_pid_get_property(pid, GF_PROP_PID_COLR_TRANSFER))
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_COLR_TRANSFER, &PROP_UINT(2));
-	ctx->sar_done = gf_filter_pid_get_property(pid, GF_PROP_PID_SAR) ? GF_TRUE : GF_FALSE;
 	return GF_OK;
+}
+
+/* Decodes a frame of 50 or 100 Mb/s to 4:2:0. A row of colour comes from two of
+ * the picture, of the same field when there are two: the pairs are then lines 0
+ * and 2, 1 and 3, 4 and 6... */
+static Bool dvdec_pro(GF_DVDecCtx *ctx, const u8 *data, u32 size, const dv_frame_info *info)
+{
+	u32 y, x, c, w = info->width / 2;
+	u8 *out;
+	if (!ctx->pro)
+		ctx->pro = dvcpro_open();
+	if (!ctx->pro || dvcpro_decode(ctx->pro, data, size))
+		return GF_FALSE;
+	memcpy(ctx->last, dvcpro_plane(ctx->pro, 0), (size_t)info->width * info->height);
+	out = ctx->last + info->width * info->height;
+	for (c = 1; c < 3; c++)
+	{
+		for (y = 0; y < info->height / 2; y++, out += w)
+		{
+			const u8 *a = dvcpro_plane(ctx->pro, c) + (info->interlaced ? (y & ~1u) * 2 + (y & 1) : y * 2) * w;
+			const u8 *b = a + (info->interlaced ? 2 : 1) * w;
+			for (x = 0; x < w; x++)
+				out[x] = (u8)((a[x] + b[x] + 1) >> 1);
+		}
+	}
+	return GF_TRUE;
 }
 
 static GF_Err dvdec_process(GF_Filter *filter)
@@ -118,13 +172,13 @@ static GF_Err dvdec_process(GF_Filter *filter)
 
 	data = gf_filter_pck_get_data(pck, &size);
 	out_size = ctx->width * ctx->height * 3 / 2;
-	if (data && dv_read_info(data, size, &info) && (info.height == ctx->height)
-		&& dv_dec_video(ctx->dec, data, size, &info, ctx->last))
+	if (data && dv_read_info(data, size, &info) && (info.height == ctx->height) && (info.width == ctx->width)
+		&& (info.pro ? dvdec_pro(ctx, data, size, &info) : dv_dec_video(ctx->dec, data, size, &info, ctx->last)))
 	{
 		ctx->has_last = GF_TRUE;
 		if (!ctx->sar_done)
 		{
-			/* AVI has no place for it: the frame says 4:3 or 16:9 */
+			/* AVI has no place for it: the frame says it */
 			gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_SAR, &PROP_FRAC_INT(info.sar_num, info.sar_den));
 			ctx->sar_done = GF_TRUE;
 		}
@@ -159,6 +213,9 @@ static void dvdec_finalize(GF_Filter *filter)
 {
 	GF_DVDecCtx *ctx = gf_filter_get_udta(filter);
 	dv_dec_close(ctx->dec);
+	if (ctx->pro)
+		dvcpro_close(ctx->pro);
+	ctx->pro = NULL;
 	if (ctx->last)
 		gf_free(ctx->last);
 	ctx->dec = NULL;
@@ -168,7 +225,7 @@ static void dvdec_finalize(GF_Filter *filter)
 static const GF_FilterCapability DVDecCaps[] = {
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 	/* AVI: the usual code, in both cases, then DVCPRO and the codes of
-	 * particular capture cards and editors. SD at 25 Mb/s only. */
+	 * particular capture cards and editors. The frames say which DV it is. */
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, DV_CODEC_VIDEO),
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('D', 'V', 'S', 'D')),
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', '2', '5')),
@@ -183,6 +240,21 @@ static const GF_FilterCapability DVDecCaps[] = {
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'c', 'p')),
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'p', 'p')),
 	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('A', 'V', 'd', 'v')),
+	/* DVCPRO50, then DVCPRO HD in 1080 lines and 720. Not dvh1, which is now a
+	 * code of HEVC with Dolby Vision. */
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, DV_CODEC_PRO),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', '5', 'n')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', '5', '0')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('D', 'V', '5', '0')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('A', 'V', 'd', '5')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('A', 'V', 'd', '1')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', '2')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', '3')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', '4')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', '5')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', '6')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', 'q')),
+	CAP_UINT(GF_CAPS_INPUT, GF_PROP_PID_CODECID, GF_4CC('d', 'v', 'h', 'p')),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_STREAM_TYPE, GF_STREAM_VISUAL),
 	CAP_UINT(GF_CAPS_OUTPUT, GF_PROP_PID_CODECID, GF_CODECID_RAW),
 };
@@ -190,7 +262,7 @@ static const GF_FilterCapability DVDecCaps[] = {
 GF_FilterRegister DVDecRegister = {
 	.name = "dvdec",
 	GF_FS_SET_DESCRIPTION("DV video decoder")
-	GF_FS_SET_HELP("This filter decodes DV video at 25 Mb/s (MiniDV, Digital8, DVCAM, DVCPRO), 525/60 and 625/50, to YUV 4:2:0 through libdv.")
+	GF_FS_SET_HELP("This filter decodes DV video, to YUV 4:2:0: MiniDV, Digital8, DVCAM and DVCPRO at 25 Mb/s through libdv, DVCPRO50 and DVCPRO HD (1080i, 720p) with a decoder of its own.")
 	.private_size = sizeof(GF_DVDecCtx),
 	SETCAPS(DVDecCaps),
 	.configure_pid = dvdec_configure_pid,

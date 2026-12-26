@@ -6,6 +6,7 @@
  * player encodes planar 4:2:0.
  */
 #include "dv_decode.h"
+#include "dvcpro.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,18 @@ int dv_is_frame_start(const unsigned char *d, unsigned int *size)
 	if ((d[0] & 0xE0) != 0x00 || (d[1] & 0xF0) != 0x00 || d[2] != 0x00 || (d[3] & 0x7F) != 0x3F)
 		return 0;
 	if (size)
+	{
+		DvcproInfo pro;
 		*size = (d[3] & 0x80) ? DV_FRAME_SIZE_625 : DV_FRAME_SIZE_525;
+		/* 50 and 100 Mb/s frames hold two or four parts of this size, which
+		 * start alike but for their number */
+		if (dvcpro_info(d, DV_START_SIZE, &pro))
+		{
+			if (d[1] & 0x08)
+				return 0;
+			*size = pro.frame_size;
+		}
+	}
 	return 1;
 }
 
@@ -67,16 +79,35 @@ int dv_read_info(const unsigned char *frame, size_t size, dv_frame_info *info)
 	static const unsigned int rates[3] = {48000, 44100, 32000};
 	const unsigned char *pack;
 	unsigned int frame_size, display;
+	DvcproInfo pro;
 
 	memset(info, 0, sizeof(*info));
-	if (size < DIF_BLOCK || !dv_is_frame_start(frame, &frame_size) || size < frame_size)
+	if (size < DV_START_SIZE || !dv_is_frame_start(frame, NULL))
 		return 0;
-	/* 50 and 100 Mb/s frames hold two or four channels of this size */
+	info->is_625 = frame[3] >> 7;
+	frame_size = info->is_625 ? DV_FRAME_SIZE_625 : DV_FRAME_SIZE_525;
+	if (size < frame_size)
+		return 0;
 	if (size >= 2 * (size_t) frame_size)
-		return 0;
-
+	{
+		if (!dvcpro_info(frame, size, &pro) || size < pro.frame_size)
+			return 0;
+		info->pro = 1;
+		info->frame_size = pro.frame_size;
+		info->width = pro.width;
+		info->height = pro.height;
+		info->fps_num = pro.fps_num;
+		info->fps_den = pro.fps_den;
+		info->sar_num = pro.sar_num;
+		info->sar_den = pro.sar_den;
+		info->interlaced = pro.interlaced;
+		/* in 720 lines the sound goes over several frames in another way */
+		if (info->height == 720)
+			return 1;
+		goto sound;
+	}
 	info->frame_size = frame_size;
-	info->is_625 = (frame_size == DV_FRAME_SIZE_625);
+	info->interlaced = 1;
 	info->width = 720;
 	info->height = info->is_625 ? 576 : 480;
 	info->fps_num = info->is_625 ? 25 : 30000;
@@ -100,6 +131,7 @@ int dv_read_info(const unsigned char *frame, size_t size, dv_frame_info *info)
 		info->sar_den = info->wide ? 27 : 9;
 	}
 
+sound:
 	/* the AAUX source pack (0x50), in the fourth audio block of sequence 0 */
 	pack = frame + (6 + 3 * 16) * DIF_BLOCK + 3;
 	if (pack[0] == 0x50)
@@ -223,7 +255,7 @@ int dv_dec_video(dv_dec *dec, const unsigned char *frame, size_t size, const dv_
 	int s, v, m;
 	const unsigned char *block = frame;
 
-	if (size < info->frame_size || dv_parse_header(dec->dv, frame) < 0)
+	if (info->pro || size < info->frame_size || dv_parse_header(dec->dv, frame) < 0)
 		return 0;
 	if (dec->dv->frame_size != info->frame_size)
 		return 0;
